@@ -593,6 +593,7 @@ describe('AnalysisView replay, engine progress, counter, and commentary', () => 
     expect((speak.mock.calls[0][0] as MockUtterance).text).toBe('Voice line e4');
 
     // Choose voice & speed -> cancels prior speech, re-reads current move, and saves choice
+    fireEvent.click(screen.getByTestId('analysis-settings-btn'));
     fireEvent.change(screen.getByTestId('voice-select'), {
       target: { value: 'voice-gb-daniel' },
     });
@@ -663,6 +664,7 @@ describe('AnalysisView replay, engine progress, counter, and commentary', () => 
     await waitFor(() => {
       expect(screen.getByTestId('voice-mute-btn')).toHaveTextContent('Voice muted');
     });
+    fireEvent.click(screen.getByTestId('analysis-settings-btn'));
     expect((screen.getByTestId('voice-select') as HTMLSelectElement).value).toBe('voice-gb-daniel');
     expect((screen.getByTestId('voice-speed-select') as HTMLSelectElement).value).toBe('1.25');
 
@@ -677,5 +679,373 @@ describe('AnalysisView replay, engine progress, counter, and commentary', () => 
     expect(unmutedUtterance.text).toBe('Voice line e4');
     expect(unmutedUtterance.voice).toBe(voices[1]);
     expect(unmutedUtterance.rate).toBe(1.25);
+  });
+
+  it('toggles Settings menu with voice, speed, jokes toggle, and Stockfish depth info', async () => {
+    class MockUtterance {
+      text: string;
+      rate = 1;
+      voice: SpeechSynthesisVoice | null = null;
+      constructor(t: string) {
+        this.text = t;
+      }
+    }
+
+    vi.stubGlobal('SpeechSynthesisUtterance', MockUtterance);
+    vi.stubGlobal('speechSynthesis', {
+      paused: false,
+      getVoices: () => [
+        {
+          default: true,
+          lang: 'en-US',
+          localService: true,
+          name: 'Samantha',
+          voiceURI: 'voice-us-samantha',
+        } as SpeechSynthesisVoice,
+      ],
+      speak: vi.fn(),
+      cancel: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    });
+
+    const timeline = parseGameTimeline(sampleGame.pgn);
+    const makeEmptyCounts = () => ({
+      Opening: 0,
+      Forced: 0,
+      Genius: 0,
+      Sharp: 0,
+      Best: 3,
+      'Missed chance': 0,
+      Superb: 0,
+      Good: 0,
+      Inaccuracy: 0,
+      Mistake: 0,
+      Blunder: 0,
+    });
+
+    await saveClassifiedAnalysis({
+      gameId: sampleGame.id,
+      searchedUsername: 'bob',
+      playerColor: 'black',
+      endTime: sampleGame.endTime,
+      engineVersion: APP_CONFIG.stockfish.engineId,
+      depth: 14,
+      cacheVersion: APP_CONFIG.analysis.cacheVersion,
+      rulesVersion: APP_CONFIG.analysis.rulesVersion,
+      accuracy: { white: 92, black: 88 },
+      playerAccuracy: 88,
+      classifiedAt: 1000,
+      counts: { white: makeEmptyCounts(), black: makeEmptyCounts() },
+      playerCounts: makeEmptyCounts(),
+      plies: timeline.plies.map((ply) => ({
+        plyIndex: ply.plyIndex,
+        moveNumber: ply.moveNumber,
+        color: ply.color,
+        san: ply.san,
+        uci: ply.uci,
+        piece: ply.piece,
+        label: 'Best',
+        bestMoveUci: ply.uci,
+        bestMoveSan: ply.san,
+        bestScoreMover: 15,
+        playedScoreMover: 15,
+        rawLossCp: 0,
+        effectiveLoss: 0,
+        winProbBefore: 0.52,
+        winProbAfter: 0.52,
+        accuracy: 100,
+        commentary: `Line ${ply.san}`,
+        factualSummary: `Factual ${ply.san}`,
+      })),
+    });
+
+    const onToggleJokes = vi.fn();
+    render(
+      <AnalysisView
+        game={sampleGame}
+        jokesEnabled={true}
+        onToggleJokes={onToggleJokes}
+        onBackToGames={() => {}}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('move-counter-panel')).toBeInTheDocument();
+    });
+
+    const settingsBtn = screen.getByTestId('analysis-settings-btn');
+    expect(settingsBtn).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByTestId('analysis-settings-menu')).not.toBeInTheDocument();
+
+    fireEvent.click(settingsBtn);
+    expect(settingsBtn).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('analysis-settings-menu')).toBeInTheDocument();
+    expect(screen.getByTestId('voice-select')).toBeInTheDocument();
+    expect(screen.getByTestId('voice-speed-select')).toBeInTheDocument();
+    expect(screen.getByTestId('analysis-depth-info')).toHaveTextContent(
+      `Analyzed with Stockfish ${APP_CONFIG.stockfish.version} at depth 14`,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Jokes: On/ }));
+    expect(onToggleJokes).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(settingsBtn);
+    expect(settingsBtn).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByTestId('analysis-settings-menu')).not.toBeInTheDocument();
+  });
+
+  it('never calls scrollIntoView when stepping moves and scrolls only inside movelist-scroll', async () => {
+    const timeline = parseGameTimeline(sampleGame.pgn);
+    const makeEmptyCounts = () => ({
+      Opening: 0,
+      Forced: 0,
+      Genius: 0,
+      Sharp: 0,
+      Best: 3,
+      'Missed chance': 0,
+      Superb: 0,
+      Good: 0,
+      Inaccuracy: 0,
+      Mistake: 0,
+      Blunder: 0,
+    });
+
+    await saveClassifiedAnalysis({
+      gameId: sampleGame.id,
+      searchedUsername: 'bob',
+      playerColor: 'black',
+      endTime: sampleGame.endTime,
+      engineVersion: APP_CONFIG.stockfish.engineId,
+      depth: 14,
+      cacheVersion: APP_CONFIG.analysis.cacheVersion,
+      rulesVersion: APP_CONFIG.analysis.rulesVersion,
+      accuracy: { white: 92, black: 88 },
+      playerAccuracy: 88,
+      classifiedAt: 1000,
+      counts: { white: makeEmptyCounts(), black: makeEmptyCounts() },
+      playerCounts: makeEmptyCounts(),
+      plies: timeline.plies.map((ply) => ({
+        plyIndex: ply.plyIndex,
+        moveNumber: ply.moveNumber,
+        color: ply.color,
+        san: ply.san,
+        uci: ply.uci,
+        piece: ply.piece,
+        label: 'Best',
+        bestMoveUci: ply.uci,
+        bestMoveSan: ply.san,
+        bestScoreMover: 15,
+        playedScoreMover: 15,
+        rawLossCp: 0,
+        effectiveLoss: 0,
+        winProbBefore: 0.52,
+        winProbAfter: 0.52,
+        accuracy: 100,
+        commentary: `Line ${ply.san}`,
+        factualSummary: `Factual ${ply.san}`,
+      })),
+    });
+
+    const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
+    const scrollIntoViewSpy = vi.fn();
+    HTMLElement.prototype.scrollIntoView = scrollIntoViewSpy;
+
+    try {
+      const { container } = render(
+        <AnalysisView game={sampleGame} jokesEnabled={true} onBackToGames={() => {}} />,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId('move-counter-panel')).toBeInTheDocument();
+      });
+
+      const scrollContainer = container.querySelector('.movelist-scroll') as HTMLDivElement;
+      expect(scrollContainer).not.toBeNull();
+      Object.defineProperty(scrollContainer, 'clientHeight', {
+        configurable: true,
+        value: 100,
+      });
+      scrollContainer.scrollTop = 0;
+      vi.spyOn(scrollContainer, 'getBoundingClientRect').mockReturnValue({
+        top: 200,
+        bottom: 300,
+        left: 0,
+        right: 350,
+        width: 350,
+        height: 100,
+        x: 0,
+        y: 200,
+        toJSON: () => ({}),
+      });
+
+      const moveButtons = Array.from(
+        scrollContainer.querySelectorAll('button.move-cell-btn'),
+      ) as HTMLButtonElement[];
+      expect(moveButtons.length).toBeGreaterThanOrEqual(4);
+      moveButtons.forEach((btn, idx) => {
+        vi.spyOn(btn, 'getBoundingClientRect').mockImplementation(() => {
+          const top = 200 + idx * 40 - scrollContainer.scrollTop;
+          return {
+            top,
+            bottom: top + 30,
+            left: 0,
+            right: 120,
+            width: 120,
+            height: 30,
+            x: 0,
+            y: top,
+            toJSON: () => ({}),
+          };
+        });
+      });
+
+      // Step down past the 100px scroll container viewport (ply index 3 => top 320, bottom 350 => scrollTop becomes 50)
+      fireEvent.click(screen.getByRole('button', { name: 'Next move' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Next move' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Next move' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Next move' }));
+
+      expect(scrollIntoViewSpy).not.toHaveBeenCalled();
+      expect(scrollContainer.scrollTop).toBe(50);
+
+      fireEvent.click(screen.getByRole('button', { name: 'First position' }));
+      expect(scrollIntoViewSpy).not.toHaveBeenCalled();
+      expect(scrollContainer.scrollTop).toBe(0);
+    } finally {
+      HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
+    }
+  });
+
+  it('places board-move-badge on moved piece including castling, corners, and flipped board', async () => {
+    const cornerCastleGame: GameSummary = {
+      ...sampleGame,
+      id: 'g-corner-castle',
+      pgn: '1. e4 g6 2. b3 Bg7 3. Bb2 Bxb2 4. Nc3 Bxa1 5. Qxa1 Nf6 6. Nf3 Nc6 7. Be2 e6 8. O-O Qe7 9. h3 b6 10. a3 Bb7 11. d3 O-O-O 12. Ng5 Rhg8 13. Nxf7 Kb8 14. Nxd8 Rxd8 15. Nd5 exd5 16. exd5 Rh8',
+      white: { username: 'alice', rating: 1510, resultCode: 'win' },
+      black: { username: 'bob', rating: 1495, resultCode: 'resigned' },
+      searchedUsername: 'alice',
+      playerColor: 'white',
+      opponent: { username: 'bob', rating: 1495, resultCode: 'resigned' },
+      playerRating: 1510,
+      playerResult: 'win',
+    };
+
+    const timeline = parseGameTimeline(cornerCastleGame.pgn);
+    const makeCounts = (count: number) => ({
+      Opening: 0,
+      Forced: 0,
+      Genius: 0,
+      Sharp: 0,
+      Best: count,
+      'Missed chance': 0,
+      Superb: 0,
+      Good: 0,
+      Inaccuracy: 0,
+      Mistake: 0,
+      Blunder: 0,
+    });
+
+    await saveClassifiedAnalysis({
+      gameId: cornerCastleGame.id,
+      searchedUsername: 'alice',
+      playerColor: 'white',
+      endTime: cornerCastleGame.endTime,
+      engineVersion: APP_CONFIG.stockfish.engineId,
+      depth: 14,
+      cacheVersion: APP_CONFIG.analysis.cacheVersion,
+      rulesVersion: APP_CONFIG.analysis.rulesVersion,
+      accuracy: { white: 92, black: 88 },
+      playerAccuracy: 92,
+      classifiedAt: 1000,
+      counts: { white: makeCounts(16), black: makeCounts(16) },
+      playerCounts: makeCounts(16),
+      plies: timeline.plies.map((ply) => ({
+        plyIndex: ply.plyIndex,
+        moveNumber: ply.moveNumber,
+        color: ply.color,
+        san: ply.san,
+        uci: ply.uci,
+        piece: ply.piece,
+        label: ply.san === 'O-O' ? 'Sharp' : ply.to === 'a1' ? 'Blunder' : ply.to === 'h8' ? 'Genius' : 'Best',
+        bestMoveUci: ply.uci,
+        bestMoveSan: ply.san,
+        bestScoreMover: 15,
+        playedScoreMover: 15,
+        rawLossCp: 0,
+        effectiveLoss: 0,
+        winProbBefore: 0.52,
+        winProbAfter: 0.52,
+        accuracy: 100,
+        commentary: `Comment ${ply.san}`,
+        factualSummary: `Fact ${ply.san}`,
+      })),
+    });
+
+    render(<AnalysisView game={cornerCastleGame} jokesEnabled={true} onBackToGames={() => {}} />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('move-counter-panel')).toBeInTheDocument();
+    });
+
+    // At start position (ply 0), no piece has moved yet
+    expect(screen.queryByTestId('board-move-badge')).not.toBeInTheDocument();
+
+    // 1. White Kingside Castling (O-O -> King destination g1)
+    fireEvent.click(screen.getByRole('button', { name: 'O-O Sharp' }));
+    let badge = screen.getByTestId('board-move-badge');
+    expect(badge).toHaveAttribute('data-square', 'g1');
+    expect(badge).toHaveAttribute('data-label', 'Sharp');
+    expect(badge).toHaveAttribute('data-orientation', 'white');
+    expect(badge).toHaveAttribute('data-col', '6');
+    expect(badge).toHaveAttribute('data-row', '7');
+
+    // Flip board -> g1 maps to (col=1, row=0)
+    fireEvent.click(screen.getByRole('button', { name: 'Flip board' }));
+    badge = screen.getByTestId('board-move-badge');
+    expect(badge).toHaveAttribute('data-orientation', 'black');
+    expect(badge).toHaveAttribute('data-col', '1');
+    expect(badge).toHaveAttribute('data-row', '0');
+
+    // 2. Black Queenside Castling (O-O-O -> King destination c8)
+    fireEvent.click(screen.getByRole('button', { name: 'O-O-O Best' }));
+    badge = screen.getByTestId('board-move-badge');
+    expect(badge).toHaveAttribute('data-square', 'c8');
+    expect(badge).toHaveAttribute('data-orientation', 'black');
+    expect(badge).toHaveAttribute('data-col', '5');
+    expect(badge).toHaveAttribute('data-row', '7');
+
+    // Flip back to white -> c8 maps to (col=2, row=0)
+    fireEvent.click(screen.getByRole('button', { name: 'Flip board' }));
+    badge = screen.getByTestId('board-move-badge');
+    expect(badge).toHaveAttribute('data-orientation', 'white');
+    expect(badge).toHaveAttribute('data-col', '2');
+    expect(badge).toHaveAttribute('data-row', '0');
+
+    // 3. Corner square a1 (Qxa1) in white and flipped black orientations
+    fireEvent.click(screen.getByRole('button', { name: 'Qxa1 Blunder' }));
+    badge = screen.getByTestId('board-move-badge');
+    expect(badge).toHaveAttribute('data-square', 'a1');
+    expect(badge).toHaveAttribute('data-label', 'Blunder');
+    expect(badge).toHaveAttribute('data-col', '0');
+    expect(badge).toHaveAttribute('data-row', '7');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Flip board' }));
+    badge = screen.getByTestId('board-move-badge');
+    expect(badge).toHaveAttribute('data-col', '7');
+    expect(badge).toHaveAttribute('data-row', '0');
+
+    // 4. Corner square h8 (Rh8) in flipped black and white orientations
+    fireEvent.click(screen.getByRole('button', { name: 'Rh8 Genius' }));
+    badge = screen.getByTestId('board-move-badge');
+    expect(badge).toHaveAttribute('data-square', 'h8');
+    expect(badge).toHaveAttribute('data-label', 'Genius');
+    expect(badge).toHaveAttribute('data-col', '0');
+    expect(badge).toHaveAttribute('data-row', '7');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Flip board' }));
+    badge = screen.getByTestId('board-move-badge');
+    expect(badge).toHaveAttribute('data-col', '7');
+    expect(badge).toHaveAttribute('data-row', '0');
   });
 });

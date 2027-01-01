@@ -518,9 +518,16 @@ export function App() {
     setCacheGeneration((g) => g + 1);
   };
 
+  const scrollTopOnScreenChange = () => {
+    if (typeof window !== 'undefined' && typeof navigator !== 'undefined' && !/jsdom/i.test(navigator.userAgent)) {
+      window.scrollTo?.({ top: 0 });
+    }
+  };
+
   const handleSelectGame = (game: GameSummary) => {
     setSelectedGame(game);
     setScreen('analysis');
+    scrollTopOnScreenChange();
     if (bgStatus.running) {
       setBgStatus((prev) => ({ ...prev, pausedReason: 'priority' }));
     }
@@ -531,6 +538,9 @@ export function App() {
       cancelSpeech();
     }
     setScreen(nextScreen);
+    if (nextScreen === 'analysis') {
+      scrollTopOnScreenChange();
+    }
     if (bgStatus.running) {
       setBgStatus((prev) => ({
         ...prev,

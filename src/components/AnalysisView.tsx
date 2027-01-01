@@ -32,6 +32,7 @@ import type {
   TimelinePly,
   VoicePreferences,
 } from '../types/chess';
+import { getMovedPieceDestinationSquare, getSquareOverlayCoords } from '../utils/boardBadge';
 import { formatGameDate } from '../utils/chessComNormalize';
 import { parseGameTimeline } from '../utils/pgnTimeline';
 import { EvalBar } from './EvalBar';
@@ -42,6 +43,7 @@ import {
   LastIcon,
   NextIcon,
   PrevIcon,
+  SettingsIcon,
   VolumeOffIcon,
   VolumeOnIcon,
 } from './Icons';
@@ -115,6 +117,7 @@ export function AnalysisView({
   const [analyzing, setAnalyzing] = useState(false);
   const [cancelled, setCancelled] = useState(false);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   const speechSupported = isSpeechSynthesisSupported();
   const [internalVoicePrefs, setInternalVoicePrefs] = useState<VoicePreferences>({
@@ -126,6 +129,7 @@ export function AnalysisView({
 
   const cancelFnRef = useRef<(() => void) | null>(null);
   const activeMoveRef = useRef<HTMLButtonElement | null>(null);
+  const moveListScrollRef = useRef<HTMLDivElement | null>(null);
   const userChangedVoicePrefsRef = useRef(false);
   const targetDepth = useMemo(() => getAdaptiveAnalysisDepth(), []);
 
@@ -404,9 +408,26 @@ export function AnalysisView({
   }, [game, goFirst, goLast, goNext, goPrev, toggleFlip]);
 
   useEffect(() => {
+    const container = moveListScrollRef.current;
+    if (!container) return;
+    if (activePly < 0) {
+      container.scrollTop = 0;
+      return;
+    }
     const el = activeMoveRef.current;
-    if (el && typeof el.scrollIntoView === 'function') {
-      el.scrollIntoView({ block: 'nearest' });
+    if (!el) return;
+
+    const containerRect = container.getBoundingClientRect();
+    const elRect = el.getBoundingClientRect();
+    if (containerRect.height <= 0 || elRect.height <= 0) return;
+
+    const offsetTopInContainer = elRect.top - containerRect.top + container.scrollTop;
+    const offsetBottomInContainer = offsetTopInContainer + elRect.height;
+
+    if (offsetTopInContainer < container.scrollTop) {
+      container.scrollTop = offsetTopInContainer;
+    } else if (offsetBottomInContainer > container.scrollTop + container.clientHeight) {
+      container.scrollTop = offsetBottomInContainer - container.clientHeight;
     }
   }, [activePly]);
 
@@ -417,6 +438,17 @@ export function AnalysisView({
 
   const currentClassified =
     classifiedAnalysis && activePly >= 0 ? classifiedAnalysis.plies[activePly] : null;
+
+  const boardBadge = useMemo(() => {
+    if (!currentPly || !currentClassified) return null;
+    const targetSquare = getMovedPieceDestinationSquare(currentPly);
+    const coords = getSquareOverlayCoords(targetSquare, orientation);
+    if (!coords) return null;
+    return {
+      ...coords,
+      label: currentClassified.label,
+    };
+  }, [currentClassified, currentPly, orientation]);
 
   const currentFen = currentPly
     ? currentPly.afterFen
@@ -494,18 +526,19 @@ export function AnalysisView({
   const bottomColor = orientation === 'white' ? 'white' : 'black';
 
   return (
-    <section className="stack-md" aria-label="Board analysis">
-      <div className="card analysis-header-bar">
-        <div className="stack-sm" style={{ gap: '0.15rem' }}>
-          <h1 className="page-title" style={{ fontSize: '1.22rem' }}>
-            {game.white.username} vs {game.black.username}
-          </h1>
-          <p className="muted-text" style={{ fontSize: '0.86rem' }}>
-            {game.timeClass.charAt(0).toUpperCase() + game.timeClass.slice(1)} ·{' '}
-            {game.timeControlFormatted} · {game.resultDetail} · {formatGameDate(game.endTime)}
-          </p>
-        </div>
-        <div className="analysis-header-actions">
+    <section className="stack-sm analysis-screen" aria-label="Board analysis">
+      <div className="analysis-toolbar">
+        <button
+          type="button"
+          className="btn btn-secondary btn-compact"
+          onClick={onBackToGames}
+          aria-label="All Games"
+        >
+          <BackIcon />
+          <span>Games</span>
+        </button>
+
+        <div className="analysis-toolbar-actions">
           {speechSupported && (
             <button
               type="button"
@@ -523,63 +556,103 @@ export function AnalysisView({
               <span>{effectiveVoicePrefs.muted ? 'Voice muted' : 'Mute voice'}</span>
             </button>
           )}
-          {onToggleJokes && (
-            <button
-              type="button"
-              className="toggle-btn"
-              aria-pressed={jokesEnabled}
-              onClick={handleToggleJokesClick}
-            >
-              Jokes: {jokesEnabled ? 'On' : 'Off'}
-            </button>
-          )}
-          <button type="button" className="btn btn-secondary" onClick={onBackToGames}>
-            <BackIcon />
-            <span>All Games</span>
+          <button
+            type="button"
+            className={`toggle-btn settings-toggle-btn ${settingsOpen ? 'is-open' : ''}`}
+            aria-expanded={settingsOpen}
+            aria-controls="analysis-settings-panel"
+            onClick={() => setSettingsOpen((prev) => !prev)}
+            data-testid="analysis-settings-btn"
+          >
+            <SettingsIcon />
+            <span>Settings</span>
           </button>
         </div>
-        {speechSupported && (
-          <div className="voice-settings-row" data-testid="voice-settings-row">
-            <label className="voice-setting-field">
-              <span className="voice-setting-label">Voice</span>
-              <select
-                className="voice-select"
-                aria-label="Voice"
-                value={effectiveVoicePrefs.voiceURI}
-                onChange={handleVoiceChange}
-                data-testid="voice-select"
-              >
-                <option value="">Default voice</option>
-                {effectiveVoicePrefs.voiceURI &&
-                  !voiceOptions.some((opt) => opt.voiceURI === effectiveVoicePrefs.voiceURI) && (
-                    <option value={effectiveVoicePrefs.voiceURI}>Saved voice</option>
-                  )}
-                {voiceOptions.map((opt) => (
-                  <option key={opt.voiceURI} value={opt.voiceURI}>
-                    {opt.lang ? `${opt.name} (${opt.lang})` : opt.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="voice-setting-field voice-speed-field">
-              <span className="voice-setting-label">Speed</span>
-              <select
-                className="voice-select"
-                aria-label="Speech speed"
-                value={String(effectiveVoicePrefs.rate)}
-                onChange={handleRateChange}
-                data-testid="voice-speed-select"
-              >
-                {APP_CONFIG.speech.speedOptions.map((opt) => (
-                  <option key={opt.value} value={String(opt.value)}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-        )}
       </div>
+
+      {settingsOpen && (
+        <div
+          id="analysis-settings-panel"
+          className="card stack-sm analysis-settings-menu"
+          data-testid="analysis-settings-menu"
+        >
+          <div className="analysis-settings-meta">
+            <strong>
+              {game.white.username} vs {game.black.username}
+            </strong>
+            <span className="muted-text" style={{ fontSize: '0.82rem' }}>
+              {game.timeClass.charAt(0).toUpperCase() + game.timeClass.slice(1)} ·{' '}
+              {game.timeControlFormatted} · {game.resultDetail} · {formatGameDate(game.endTime)}
+            </span>
+          </div>
+
+          {speechSupported && (
+            <div className="voice-settings-row" data-testid="voice-settings-row">
+              <label className="voice-setting-field">
+                <span className="voice-setting-label">Voice</span>
+                <select
+                  className="voice-select"
+                  aria-label="Voice"
+                  value={effectiveVoicePrefs.voiceURI}
+                  onChange={handleVoiceChange}
+                  data-testid="voice-select"
+                >
+                  <option value="">Default voice</option>
+                  {effectiveVoicePrefs.voiceURI &&
+                    !voiceOptions.some((opt) => opt.voiceURI === effectiveVoicePrefs.voiceURI) && (
+                      <option value={effectiveVoicePrefs.voiceURI}>Saved voice</option>
+                    )}
+                  {voiceOptions.map((opt) => (
+                    <option key={opt.voiceURI} value={opt.voiceURI}>
+                      {opt.lang ? `${opt.name} (${opt.lang})` : opt.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="voice-setting-field voice-speed-field">
+                <span className="voice-setting-label">Speed</span>
+                <select
+                  className="voice-select"
+                  aria-label="Speech speed"
+                  value={String(effectiveVoicePrefs.rate)}
+                  onChange={handleRateChange}
+                  data-testid="voice-speed-select"
+                >
+                  {APP_CONFIG.speech.speedOptions.map((opt) => (
+                    <option key={opt.value} value={String(opt.value)}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          )}
+
+          <div className="analysis-settings-footer">
+            <span
+              className="muted-text"
+              style={{ fontSize: '0.84rem' }}
+              data-testid="analysis-depth-info"
+            >
+              {analyzing && progress
+                ? `Analyzing with Stockfish ${APP_CONFIG.stockfish.version} at depth ${targetDepth} (${progress.percent}%)…`
+                : classifiedAnalysis
+                  ? `Analyzed with Stockfish ${APP_CONFIG.stockfish.version} at depth ${classifiedAnalysis.depth}`
+                  : `Stockfish ${APP_CONFIG.stockfish.version} · target depth ${targetDepth}`}
+            </span>
+            {onToggleJokes && (
+              <button
+                type="button"
+                className="toggle-btn"
+                aria-pressed={jokesEnabled}
+                onClick={handleToggleJokesClick}
+              >
+                Jokes: {jokesEnabled ? 'On' : 'Off'}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {timeline.error && (
         <div className="banner banner-error" role="alert">
@@ -593,58 +666,56 @@ export function AnalysisView({
         </div>
       )}
 
-      <div className="card analysis-progress-card" data-testid="analysis-status-card">
-        {analyzing && progress ? (
-          <>
+      {((analyzing && progress) || (!classifiedAnalysis && !analyzing)) && (
+        <div
+          className="card analysis-progress-card analysis-progress-compact"
+          data-testid="analysis-status-card"
+        >
+          {analyzing && progress ? (
+            <>
+              <div className="progress-row">
+                <span style={{ fontWeight: 600, fontSize: '0.86rem' }}>
+                  Stockfish depth {targetDepth}: {progress.completed} / {progress.total} (
+                  {progress.percent}%)
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-compact"
+                  onClick={handleCancelAnalysis}
+                >
+                  Cancel
+                </button>
+              </div>
+              <div
+                className="progress-track"
+                role="progressbar"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={progress.percent}
+                aria-label="Stockfish analysis progress"
+              >
+                <div className="progress-fill" style={{ width: `${progress.percent}%` }} />
+              </div>
+            </>
+          ) : (
             <div className="progress-row">
-              <span style={{ fontWeight: 600, fontSize: '0.92rem' }}>
-                Stockfish depth {targetDepth}: {progress.completed} / {progress.total} positions (
-                {progress.percent}%)
+              <span className="muted-text" style={{ fontSize: '0.85rem' }}>
+                {cancelled
+                  ? 'Analysis cancelled. Ready whenever you want to resume.'
+                  : `Ready to analyze with Stockfish (depth ${targetDepth}).`}
               </span>
               <button
                 type="button"
-                className="btn btn-secondary"
-                onClick={handleCancelAnalysis}
+                className="btn btn-primary btn-compact"
+                onClick={startEngineAnalysis}
+                disabled={Boolean(timeline.error) || timeline.plies.length === 0}
               >
-                Cancel
+                Analyze Game
               </button>
             </div>
-            <div
-              className="progress-track"
-              role="progressbar"
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={progress.percent}
-              aria-label="Stockfish analysis progress"
-            >
-              <div className="progress-fill" style={{ width: `${progress.percent}%` }} />
-            </div>
-          </>
-        ) : classifiedAnalysis ? (
-          <div className="progress-row">
-            <span className="muted-text" style={{ fontSize: '0.88rem' }}>
-              Analyzed with Stockfish {APP_CONFIG.stockfish.version} at depth{' '}
-              {classifiedAnalysis.depth}
-            </span>
-          </div>
-        ) : (
-          <div className="progress-row">
-            <span className="muted-text" style={{ fontSize: '0.88rem' }}>
-              {cancelled
-                ? 'Analysis cancelled. Ready whenever you want to resume.'
-                : `Ready to analyze with Stockfish (depth ${targetDepth}).`}
-            </span>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={startEngineAnalysis}
-              disabled={Boolean(timeline.error) || timeline.plies.length === 0}
-            >
-              Analyze Game
-            </button>
-          </div>
-        )}
-      </div>
+          )}
+        </div>
+      )}
 
       <div className="analysis-grid">
         <div className="board-column">
@@ -661,6 +732,27 @@ export function AnalysisView({
               <EvalBar evalPosition={currentPosEval} orientation={orientation} />
               <div className="board-frame" data-testid="chessboard-container">
                 <Chessboard options={boardOptions} />
+                {boardBadge && (
+                  <div className="board-move-badge-layer" aria-hidden="true">
+                    <div
+                      className="board-move-badge"
+                      data-testid="board-move-badge"
+                      data-square={boardBadge.square}
+                      data-orientation={orientation}
+                      data-col={boardBadge.col}
+                      data-row={boardBadge.row}
+                      data-label={boardBadge.label}
+                      style={{
+                        left: `${boardBadge.col * 12.5}%`,
+                        top: `${boardBadge.row * 12.5}%`,
+                      }}
+                    >
+                      <span className="board-move-badge-pill">
+                        <MoveLabelIcon label={boardBadge.label} size={18} />
+                      </span>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -803,7 +895,12 @@ export function AnalysisView({
               </span>
             </div>
 
-            <div className="movelist-scroll" role="region" aria-label="Move list">
+            <div
+              ref={moveListScrollRef}
+              className="movelist-scroll"
+              role="region"
+              aria-label="Move list"
+            >
               {movePairs.length === 0 ? (
                 <p className="muted-text" style={{ padding: '0.75rem' }}>
                   No moves recorded in this game.
