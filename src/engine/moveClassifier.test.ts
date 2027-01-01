@@ -206,12 +206,20 @@ describe('classifySingleMove — all 11 labels, priority order, and boundaries',
     });
     expect(sharpRes.label).toBe('Sharp');
 
-    // Second-best line loses < 150 effectiveLoss (+120 vs +40 -> ~79 effectiveLoss) -> Best
+    // Second-best line loses < 150 effectiveLoss (+120 vs +40 -> ~79 effectiveLoss) -> Best,
+    // EVEN IF third line loses 400+ (Sharp compares only lines 1 and 2!)
     const normalBestRes = classifySingleMove({
       ply: sharpPly,
       beforeEval: makeEval(sharpPly.beforeFen, sharpPly.uci, 120, [sharpPly.uci], {
         secondBestMoveUci: 'h2h3',
         secondBestScoreCp: 40,
+        thirdBestMoveUci: 'a2a3',
+        thirdBestScoreCp: -400,
+        lines: [
+          { moveUci: sharpPly.uci, scoreCp: 120, mateIn: null, pvUci: [sharpPly.uci] },
+          { moveUci: 'h2h3', scoreCp: 40, mateIn: null, pvUci: ['h2h3'] },
+          { moveUci: 'a2a3', scoreCp: -400, mateIn: null, pvUci: ['a2a3'] },
+        ],
       }),
       afterEval: makeEval(sharpPly.afterFen, 'd7d6', -120),
     });

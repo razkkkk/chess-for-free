@@ -140,3 +140,89 @@ export function SettingsIcon(props: IconProps) {
     </svg>
   );
 }
+
+export function TrumpetIcon({ size = 18, ...props }: IconProps & { size?: number }) {
+  return (
+    <svg viewBox="0 0 24 24" width={size} height={size} fill="none" aria-hidden="true" {...props}>
+      <circle cx="12" cy="12" r="11" fill="#eab308" stroke="#fef08a" strokeWidth="1.3" />
+      <path
+        d="M5.5 13.8 13.8 9.2l2.7-2.7v9l-2.7-2.7-8.3-1.6Z"
+        fill="#fffbeb"
+        stroke="#78350f"
+        strokeWidth="1.2"
+        strokeLinejoin="round"
+      />
+      <path d="M5 12.6v2.2M8.8 13.2v1.6a1.2 1.2 0 0 0 2.4 0v-.9" stroke="#78350f" strokeWidth="1.3" strokeLinecap="round" />
+      <path d="M18.3 8.2l1.3-.7M18.8 11.5h1.5M18.3 14.8l1.3.7" stroke="#78350f" strokeWidth="1.3" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+export function DefeatIcon({ size = 18, ...props }: IconProps & { size?: number }) {
+  return (
+    <svg viewBox="0 0 24 24" width={size} height={size} fill="none" aria-hidden="true" {...props}>
+      <circle cx="12" cy="12" r="10.5" fill="#475569" stroke="#cbd5e1" strokeWidth="1.3" />
+      <path
+        d="m8.2 15.2 1.1-5.6 2.9 2.4 3.4-2.8-1.1 5.6-6.3.4Z"
+        fill="#e2e8f0"
+        stroke="#1e293b"
+        strokeWidth="1.15"
+        strokeLinejoin="round"
+      />
+      <path d="M7.5 16.8h8.5" stroke="#f87171" strokeWidth="1.7" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+export function HandshakeIcon({ size = 18, ...props }: IconProps & { size?: number }) {
+  return (
+    <svg viewBox="0 0 24 24" width={size} height={size} fill="none" aria-hidden="true" {...props}>
+      <circle cx="12" cy="12" r="10.5" fill="#0f766e" stroke="#99f6e4" strokeWidth="1.3" />
+      <path
+        d="M5.5 11.5 8.2 9l3.2 1.4 3-1.4 3.1 2.7-2.2 2.2M8.4 13.8l2.5 2.3a1.4 1.4 0 0 0 2-.1l2.8-2.6"
+        stroke="#f0fdfa"
+        strokeWidth="1.65"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path d="m10 12.2 2 1.8" stroke="#99f6e4" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+export function ReplayIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" width={15} height={15} fill="none" stroke="currentColor" strokeWidth={2} aria-hidden="true" {...props}>
+      <path d="M3 12a9 9 0 1 0 3-6.7L3 8" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M3 3v5h5" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+export function UndoIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" width={15} height={15} fill="none" stroke="currentColor" strokeWidth={2} aria-hidden="true" {...props}>
+      <path d="M9 14 4 9l5-5" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+export function ResetIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" width={15} height={15} fill="none" stroke="currentColor" strokeWidth={2} aria-hidden="true" {...props}>
+      <path d="M3 12a9 9 0 0 1 15.5-6.3L21 8M21 3v5h-5" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M21 12a9 9 0 0 1-15.5 6.3L3 16" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+export function ArrowsToggleIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" width={15} height={15} fill="none" stroke="currentColor" strokeWidth={2} aria-hidden="true" {...props}>
+      <path d="M5 17 17 5M11 5h6v6" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M7 19h12" strokeLinecap="round" strokeOpacity={0.65} />
+    </svg>
+  );
+}
+

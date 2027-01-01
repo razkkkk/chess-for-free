@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   clampEvalCp,
   formatEvalLabel,
+  formatLineEvalLabel,
   normalizeEngineScore,
   parseBestMoveLine,
   parseUciInfoLine,
@@ -96,5 +97,26 @@ describe('uciParser', () => {
         isStalemate: false,
       }),
     ).toBe('M1');
+
+    expect(
+      formatLineEvalLabel('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1', {
+        scoreCp: 32,
+        mateIn: null,
+      }),
+    ).toBe('+0.3');
+
+    expect(
+      formatLineEvalLabel('rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 2', {
+        scoreCp: 180,
+        mateIn: null,
+      }),
+    ).toBe('-1.8');
+
+    expect(
+      formatLineEvalLabel('rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 2', {
+        scoreCp: 1000,
+        mateIn: 3,
+      }),
+    ).toBe('-M3');
   });
 });

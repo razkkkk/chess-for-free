@@ -34,6 +34,7 @@ class FakeStockfishWorker implements WorkerLike {
       this.timer = setTimeout(() => {
         this.emit('info depth 14 multipv 1 score cp 25 pv e2e4 e7e5');
         this.emit('info depth 14 multipv 2 score cp -160 pv d2d4 d7d5');
+        this.emit('info depth 14 multipv 3 score cp -210 pv g1f3 g8f6');
         this.emit('bestmove e2e4 ponder e7e5');
       }, this.delayMs);
     } else if (cmd === 'stop') {
@@ -72,7 +73,7 @@ describe('StockfishWorkerClient, gameEvaluator, and AnalysisScheduler', () => {
     expect(getAdaptiveAnalysisDepth()).toBe(14);
   });
 
-  it('configures MultiPV 2 on init and captures both engine lines', async () => {
+  it('configures MultiPV 3 on init and captures top 3 engine lines', async () => {
     const fakeWorker = new FakeStockfishWorker();
     const client = new StockfishWorkerClient(() => fakeWorker);
 
@@ -81,24 +82,33 @@ describe('StockfishWorkerClient, gameEvaluator, and AnalysisScheduler', () => {
       14,
     );
 
-    expect(fakeWorker.sentCommands).toContain('setoption name MultiPV value 2');
+    expect(fakeWorker.sentCommands).toContain('setoption name MultiPV value 3');
     expect(pos.bestMoveUci).toBe('e2e4');
     expect(pos.bestScoreCp).toBe(25);
     expect(pos.secondBestMoveUci).toBe('d2d4');
     expect(pos.secondBestScoreCp).toBe(-160);
     expect(pos.secondPvUci).toEqual(['d2d4', 'd7d5']);
-    expect(pos.lines).toHaveLength(2);
+    expect(pos.thirdBestMoveUci).toBe('g1f3');
+    expect(pos.thirdBestScoreCp).toBe(-210);
+    expect(pos.thirdPvUci).toEqual(['g1f3', 'g8f6']);
+    expect(pos.lines).toHaveLength(3);
     expect(pos.lines?.[1]).toEqual({
       moveUci: 'd2d4',
       scoreCp: -160,
       mateIn: null,
       pvUci: ['d2d4', 'd7d5'],
     });
+    expect(pos.lines?.[2]).toEqual({
+      moveUci: 'g1f3',
+      scoreCp: -210,
+      mateIn: null,
+      pvUci: ['g1f3', 'g8f6'],
+    });
     client.dispose();
   });
 
-  it('handles positions where MultiPV returns only one line (no pv2, stale depth pv2, or empty pv2)', async () => {
-    let scenario: 'single' | 'stale-depth' | 'empty-pv2' = 'single';
+  it('handles positions where MultiPV returns fewer than 3 lines or fewer than 3 legal moves exist', async () => {
+    let scenario: 'single' | 'two-legal' | 'stale-depth' | 'empty-pv2' = 'single';
     let handler: ((data: unknown) => void) | null = null;
     const worker: WorkerLike = {
       onMessage(cb) {
@@ -113,6 +123,11 @@ describe('StockfishWorkerClient, gameEvaluator, and AnalysisScheduler', () => {
           setTimeout(() => {
             if (scenario === 'single') {
               handler?.('info depth 14 multipv 1 score cp -420 pv a8b8');
+              handler?.('bestmove a8b8');
+            } else if (scenario === 'two-legal') {
+              handler?.('info depth 14 multipv 1 score cp -300 pv a8b8');
+              handler?.('info depth 14 multipv 2 score cp -450 pv a8a7');
+              handler?.('info depth 14 multipv 3 score cp -500 pv a8b7');
               handler?.('bestmove a8b8');
             } else if (scenario === 'stale-depth') {
               handler?.('info depth 3 multipv 1 score mate 2 pv f7g7');
@@ -137,7 +152,15 @@ describe('StockfishWorkerClient, gameEvaluator, and AnalysisScheduler', () => {
     expect(singleRes.bestScoreCp).toBe(-420);
     expect(singleRes.lines).toHaveLength(1);
     expect(singleRes.secondBestMoveUci).toBeUndefined();
-    expect(singleRes.secondBestScoreCp).toBeUndefined();
+    expect(singleRes.thirdBestMoveUci).toBeUndefined();
+
+    scenario = 'two-legal';
+    // Black King on a8, White King on c6 -> only a8b8 and a8a7 are legal (2 legal moves)
+    const twoLegalRes = await client.evaluatePosition('k7/8/2K5/8/8/8/8/8 b - - 0 1', 14);
+    expect(twoLegalRes.lines).toHaveLength(2);
+    expect(twoLegalRes.bestMoveUci).toBe('a8b8');
+    expect(twoLegalRes.secondBestMoveUci).toBe('a8a7');
+    expect(twoLegalRes.thirdBestMoveUci).toBeUndefined();
 
     scenario = 'stale-depth';
     const staleRes = await client.evaluatePosition('7k/5Q2/6K1/8/8/8/8/8 w - - 0 1', 14);
@@ -145,6 +168,7 @@ describe('StockfishWorkerClient, gameEvaluator, and AnalysisScheduler', () => {
     expect(staleRes.mateIn).toBe(1);
     expect(staleRes.lines).toHaveLength(1);
     expect(staleRes.secondBestMoveUci).toBeUndefined();
+    expect(staleRes.thirdBestMoveUci).toBeUndefined();
 
     scenario = 'empty-pv2';
     const emptyPv2Res = await client.evaluatePosition(
@@ -154,6 +178,7 @@ describe('StockfishWorkerClient, gameEvaluator, and AnalysisScheduler', () => {
     expect(emptyPv2Res.bestMoveUci).toBe('e2e4');
     expect(emptyPv2Res.lines).toHaveLength(1);
     expect(emptyPv2Res.secondBestScoreCp).toBeUndefined();
+    expect(emptyPv2Res.thirdBestMoveUci).toBeUndefined();
 
     client.dispose();
   });
@@ -177,6 +202,10 @@ describe('StockfishWorkerClient, gameEvaluator, and AnalysisScheduler', () => {
           secondBestScoreCp: 5,
           secondMateIn: null,
           secondPvUci: ['d2d4'],
+          thirdBestMoveUci: 'g1f3',
+          thirdBestScoreCp: 0,
+          thirdMateIn: null,
+          thirdPvUci: ['g1f3'],
           isCheckmate: false,
           isStalemate: false,
         };
@@ -185,8 +214,8 @@ describe('StockfishWorkerClient, gameEvaluator, and AnalysisScheduler', () => {
     };
 
     const raw = await evaluateGamePositions('mate-game', mateTimeline, mockEval, { depth: 14 });
-    expect(raw.multiPv).toBe(2);
-    expect(raw.cacheVersion).toBe(2);
+    expect(raw.multiPv).toBe(3);
+    expect(raw.cacheVersion).toBe(3);
     // 5 positions total (initial + 4 moves); position 4 is checkmate and must NOT call engine
     expect(raw.positions).toHaveLength(5);
     expect(calls).toHaveLength(4);
@@ -220,6 +249,103 @@ describe('StockfishWorkerClient, gameEvaluator, and AnalysisScheduler', () => {
 
     await expect(pending).rejects.toBeInstanceOf(AnalysisCancelledError);
     expect(fakeWorker.sentCommands).toContain('stop');
+    client.dispose();
+  });
+
+  it('fails fast on worker load/runtime error and recovers on a fresh worker', async () => {
+    let workerCount = 0;
+    const errorListeners: Array<(err: Error) => void> = [];
+    const client = new StockfishWorkerClient(() => {
+      workerCount += 1;
+      const current = workerCount;
+      let msgHandler: ((data: unknown) => void) | null = null;
+      return {
+        postMessage(msg: string) {
+          if (current === 1 && msg === 'uci') {
+            setTimeout(() => {
+              for (const fn of errorListeners) {
+                fn(new Error('Worker script failed to load'));
+              }
+            }, 5);
+            return;
+          }
+          if (msg === 'uci') {
+            setTimeout(() => msgHandler?.('uciok'), 1);
+          } else if (msg === 'isready') {
+            setTimeout(() => msgHandler?.('readyok'), 1);
+          } else if (msg.startsWith('go depth')) {
+            setTimeout(() => {
+              msgHandler?.('info depth 14 multipv 1 score cp 20 pv e2e4');
+              msgHandler?.('bestmove e2e4');
+            }, 1);
+          }
+        },
+        terminate() {},
+        onMessage(handler) {
+          msgHandler = handler;
+        },
+        onError(handler) {
+          errorListeners.push(handler);
+        },
+      };
+    });
+
+    await expect(client.init()).rejects.toThrow('Worker script failed to load');
+
+    const res = await client.evaluatePosition(
+      'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+      14,
+    );
+    expect(workerCount).toBe(2);
+    expect(res.bestMoveUci).toBe('e2e4');
+    client.dispose();
+  });
+
+  it('drains delayed bestmove via isready sync fence after aborting an in-flight search', async () => {
+    let msgHandler: ((data: unknown) => void) | null = null;
+    const sent: string[] = [];
+    let goCount = 0;
+    const client = new StockfishWorkerClient(() => ({
+      postMessage(msg: string) {
+        sent.push(msg);
+        if (msg === 'uci') {
+          setTimeout(() => msgHandler?.('uciok'), 1);
+        } else if (msg === 'isready') {
+          setTimeout(() => msgHandler?.('readyok'), 15);
+        } else if (msg === 'stop') {
+          // Simulate Stockfish emitting the aborted search's bestmove slightly before readyok
+          setTimeout(() => msgHandler?.('bestmove a2a3'), 5);
+        } else if (msg.startsWith('go depth')) {
+          goCount += 1;
+          if (goCount === 2) {
+            setTimeout(() => {
+              msgHandler?.('info depth 11 multipv 1 score cp 35 pv d2d4');
+              msgHandler?.('bestmove d2d4');
+            }, 5);
+          }
+        }
+      },
+      terminate() {},
+      onMessage(handler) {
+        msgHandler = handler;
+      },
+    }));
+
+    const controller = new AbortController();
+    const abortedRun = client.evaluatePosition(
+      'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+      11,
+      controller.signal,
+    );
+    setTimeout(() => controller.abort(), 25);
+    await expect(abortedRun).rejects.toBeInstanceOf(AnalysisCancelledError);
+
+    const nextRun = await client.evaluatePosition(
+      'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1',
+      11,
+    );
+    expect(nextRun.bestMoveUci).toBe('d2d4');
+    expect(sent.filter((cmd) => cmd === 'isready').length).toBeGreaterThanOrEqual(2);
     client.dispose();
   });
 
@@ -330,6 +456,36 @@ describe('StockfishWorkerClient, gameEvaluator, and AnalysisScheduler', () => {
     expect(result.positions).toHaveLength(2);
     expect(evaluatedFens).toHaveLength(2);
     vi.restoreAllMocks();
+    scheduler.dispose();
+  });
+
+  it('schedules single-position analysis for Try moves and handles terminal positions cleanly', async () => {
+    const fakeWorker = new FakeStockfishWorker();
+    const client = new StockfishWorkerClient(() => fakeWorker);
+    const scheduler = new AnalysisScheduler({ evaluator: client });
+
+    const normalFen = 'rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2';
+    const job = scheduler.schedulePositionAnalysis({
+      positionId: `try:${normalFen}`,
+      fen: normalFen,
+      depth: 12,
+    });
+    const evalPos = await job.promise;
+    expect(evalPos.bestMoveUci).toBe('e2e4');
+    expect(evalPos.lines).toHaveLength(3);
+
+    // Terminal checkmate resolves without invoking engine commands
+    const sentBefore = fakeWorker.sentCommands.length;
+    const mateJob = scheduler.schedulePositionAnalysis({
+      positionId: 'try:mate',
+      fen: 'rnb1kbnr/pppp1ppp/8/4p3/6Pq/5P2/PPPPP2P/RNBQKBNR w KQkq - 1 3',
+      depth: 12,
+    });
+    const mateEval = await mateJob.promise;
+    expect(mateEval.isCheckmate).toBe(true);
+    expect(mateEval.lines).toEqual([]);
+    expect(fakeWorker.sentCommands.length).toBe(sentBefore);
+
     scheduler.dispose();
   });
 });

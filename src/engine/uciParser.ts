@@ -1,5 +1,5 @@
 import { APP_CONFIG } from '../config/appConfig';
-import type { RawPositionEval } from '../types/chess';
+import type { RawEngineLine, RawPositionEval } from '../types/chess';
 
 export interface ParsedUciInfo {
   depth: number;
@@ -98,6 +98,24 @@ export function toWhitePerspective(evalPos: RawPositionEval): {
   const whiteMateIn =
     evalPos.mateIn === null ? null : evalPos.mateIn === 0 ? 0 : evalPos.mateIn * sign;
   return { whiteCp, whiteMateIn, sideToMove };
+}
+
+export function formatLineEvalLabel(
+  fen: string,
+  line: Pick<RawEngineLine, 'scoreCp' | 'mateIn'>,
+): string {
+  const sideToMove = getSideToMoveFromFen(fen);
+  const sign = sideToMove === 'w' ? 1 : -1;
+  const whiteCp = line.scoreCp * sign;
+  const whiteMateIn =
+    line.mateIn === null ? null : line.mateIn === 0 ? 0 : line.mateIn * sign;
+
+  if (whiteMateIn !== null && whiteMateIn !== 0) {
+    return whiteMateIn > 0 ? `M${whiteMateIn}` : `-M${Math.abs(whiteMateIn)}`;
+  }
+  const pawns = whiteCp / 100;
+  if (Math.abs(pawns) < 0.05) return '0.0';
+  return pawns > 0 ? `+${pawns.toFixed(1)}` : pawns.toFixed(1);
 }
 
 export function formatEvalLabel(evalPos: RawPositionEval): string {

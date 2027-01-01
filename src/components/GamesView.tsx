@@ -1,6 +1,7 @@
 import type { GameFilterState, GameSummary, PlayerOutcome, TimeClass } from '../types/chess';
 import { formatArchiveLabel, formatGameDate } from '../utils/chessComNormalize';
 import { filterAndSortGames } from '../utils/gameFilters';
+import { describePlayerResultFromCodes } from '../utils/gameResult';
 
 interface GamesViewProps {
   activeUsername: string;
@@ -170,7 +171,13 @@ export function GamesView({
                     {game.timeClass.charAt(0).toUpperCase() + game.timeClass.slice(1)} ·{' '}
                     {game.timeControlFormatted}
                   </span>
-                  <span>{game.resultDetail}</span>
+                  <span data-testid="game-row-result-detail">
+                    {describePlayerResultFromCodes(
+                      game.white.resultCode,
+                      game.black.resultCode,
+                      game.playerColor,
+                    ) || game.resultDetail}
+                  </span>
                   <span>{formatGameDate(game.endTime)}</span>
                 </div>
               </div>

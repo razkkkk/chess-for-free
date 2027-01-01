@@ -6,6 +6,7 @@ import type {
   PlayerProfile,
   TimeClass,
 } from '../types/chess';
+import { formatDrawReasonPhrase } from './gameResult';
 
 const DRAW_CODES = new Set([
   'agreed',
@@ -151,20 +152,10 @@ export function describeResultDetail(
     return 'Won';
   }
   if (playerOutcome === 'draw') {
-    if (playerCode === 'stalemate' || opponentCode === 'stalemate') return 'Draw by stalemate';
-    if (playerCode === 'repetition' || opponentCode === 'repetition') return 'Draw by repetition';
-    if (playerCode === 'insufficient' || opponentCode === 'insufficient') {
-      return 'Draw (insufficient material)';
-    }
-    if (playerCode === 'timevsinsufficient' || opponentCode === 'timevsinsufficient') {
-      return 'Draw (timeout vs insufficient)';
-    }
-    if (playerCode === '50move' || opponentCode === '50move') return 'Draw (50-move rule)';
-    if (playerCode === 'agreed' || opponentCode === 'agreed') return 'Draw by agreement';
-    return 'Draw';
+    return formatDrawReasonPhrase(playerCode, opponentCode);
   }
   if (playerCode === 'checkmated') return 'Lost by checkmate';
-  if (playerCode === 'resigned') return 'Resigned';
+  if (playerCode === 'resigned') return 'Lost by resignation';
   if (playerCode === 'timeout') return 'Lost on time';
   if (playerCode === 'abandoned') return 'Lost (abandoned)';
   return 'Lost';

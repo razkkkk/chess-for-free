@@ -167,14 +167,14 @@ describe('analysisService reclassification and cacheVersion checks', () => {
     vi.unstubAllGlobals();
   });
 
-  it('rejects old cacheVersion 1 / single-PV raw records so MultiPV 2 re-analysis runs', async () => {
+  it('rejects old cacheVersion 2 / MultiPV-2 raw records so MultiPV 3 re-analysis runs', async () => {
     const timeline = parseGameTimeline(sampleGame.pgn);
     await saveRawAnalysis({
       gameId: sampleGame.id,
       engineVersion: APP_CONFIG.stockfish.engineId,
       depth: 14,
-      multiPv: 1,
-      cacheVersion: 1,
+      multiPv: 2,
+      cacheVersion: 2,
       analyzedAt: 500,
       positions: [
         {
@@ -183,6 +183,8 @@ describe('analysisService reclassification and cacheVersion checks', () => {
           bestScoreCp: 20,
           mateIn: null,
           pvUci: ['c1g5'],
+          secondBestMoveUci: 'h2h3',
+          secondBestScoreCp: 0,
           isCheckmate: false,
           isStalemate: false,
         },
@@ -192,6 +194,8 @@ describe('analysisService reclassification and cacheVersion checks', () => {
           bestScoreCp: -20,
           mateIn: null,
           pvUci: ['d7d6'],
+          secondBestMoveUci: 'a7a6',
+          secondBestScoreCp: -30,
           isCheckmate: false,
           isStalemate: false,
         },
@@ -201,6 +205,8 @@ describe('analysisService reclassification and cacheVersion checks', () => {
           bestScoreCp: 20,
           mateIn: null,
           pvUci: ['g5h4'],
+          secondBestMoveUci: 'g5f6',
+          secondBestScoreCp: 0,
           isCheckmate: false,
           isStalemate: false,
         },
@@ -211,7 +217,7 @@ describe('analysisService reclassification and cacheVersion checks', () => {
     expect(resolved).toBeNull();
   });
 
-  it('keeps cached MultiPV 2 games valid when some positions returned only one line', async () => {
+  it('keeps cached MultiPV 3 games valid when some positions returned fewer than 3 lines', async () => {
     const timeline = parseGameTimeline(sampleGame.pgn);
     await saveRawAnalysis({
       gameId: sampleGame.id,

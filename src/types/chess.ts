@@ -162,6 +162,10 @@ export interface RawPositionEval {
   secondBestScoreCp?: number;
   secondMateIn?: number | null;
   secondPvUci?: string[];
+  thirdBestMoveUci?: string;
+  thirdBestScoreCp?: number;
+  thirdMateIn?: number | null;
+  thirdPvUci?: string[];
   lines?: RawEngineLine[];
   isCheckmate: boolean;
   isStalemate: boolean;

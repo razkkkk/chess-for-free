@@ -5,13 +5,15 @@ import { AnalysisScheduler } from '../engine/analysisScheduler';
 import { AnalysisCancelledError, type PositionEvaluator } from '../engine/stockfishWorker';
 import {
   clearAllCachedData,
+  getClassifiedAnalysis,
   getStoredVoicePreferences,
   resetDbConnectionForTests,
   saveClassifiedAnalysis,
   saveRawAnalysis,
   setPreference,
 } from '../services/storage';
-import type { ClassifiedGameAnalysis, GameSummary } from '../types/chess';
+import { stopFanfare } from '../services/fanfareAudio';
+import type { ClassifiedGameAnalysis, GameSummary, LabelCounts } from '../types/chess';
 import { parseGameTimeline } from '../utils/pgnTimeline';
 import { AnalysisView } from './AnalysisView';
 
@@ -1047,5 +1049,613 @@ describe('AnalysisView replay, engine progress, counter, and commentary', () => 
     badge = screen.getByTestId('board-move-badge');
     expect(badge).toHaveAttribute('data-col', '7');
     expect(badge).toHaveAttribute('data-row', '0');
+  });
+
+  it('shows Chess.com Game result banner, animates both kings with fanfare on checkmate/resignation/timeout/draw, follows Flip, and hides in Try moves', async () => {
+    const startOscMock = vi.fn();
+    const stopOscMock = vi.fn();
+
+    class FakeAudioContext {
+      currentTime = 0;
+      state = 'running';
+      destination = {};
+      createGain() {
+        return {
+          gain: {
+            setValueAtTime: vi.fn(),
+            linearRampToValueAtTime: vi.fn(),
+            exponentialRampToValueAtTime: vi.fn(),
+          },
+          connect: vi.fn(),
+          disconnect: vi.fn(),
+        };
+      }
+      createBiquadFilter() {
+        return {
+          type: 'lowpass',
+          frequency: { setValueAtTime: vi.fn() },
+          connect: vi.fn(),
+          disconnect: vi.fn(),
+        };
+      }
+      createOscillator() {
+        return {
+          type: 'triangle',
+          frequency: { setValueAtTime: vi.fn() },
+          connect: vi.fn(),
+          disconnect: vi.fn(),
+          start: startOscMock,
+          stop: stopOscMock,
+        };
+      }
+      close = vi.fn();
+    }
+
+    vi.stubGlobal('AudioContext', FakeAudioContext);
+    vi.stubGlobal('SpeechSynthesisUtterance', class {
+      text: string;
+      rate = 1;
+      voice: null = null;
+      constructor(t: string) {
+        this.text = t;
+      }
+    });
+    vi.stubGlobal('speechSynthesis', {
+      paused: false,
+      getVoices: () => [],
+      speak: vi.fn(),
+      cancel: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    });
+
+    // 1. Checkmate game (Black wins by checkmate: Scholar's / Fool's mate 1. f3 e5 2. g4 Qh4#)
+    const mateGame: GameSummary = {
+      ...sampleGame,
+      id: 'g-mate-end',
+      pgn: '1. f3 e5 2. g4 Qh4# 0-1',
+      white: { username: 'OpponentWhite', rating: 1400, resultCode: 'checkmated' },
+      black: { username: 'Razkkkk', rating: 1550, resultCode: 'win' },
+      searchedUsername: 'razkkkk',
+      playerColor: 'black',
+      opponent: { username: 'OpponentWhite', rating: 1400, resultCode: 'checkmated' },
+      playerRating: 1550,
+      playerResult: 'win',
+      resultDetail: 'Won by checkmate',
+    };
+
+    const { rerender, unmount } = render(
+      <AnalysisView game={mateGame} autoStartAnalysis={false} onBackToGames={() => {}} />,
+    );
+
+    expect(screen.queryByTestId('game-result-banner')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('board-outcome-layer')).not.toBeInTheDocument();
+
+    // Jump to last move -> banner shows, both kings animate, fanfare plays once
+    fireEvent.click(screen.getByRole('button', { name: 'Last move' }));
+    expect(screen.getByTestId('game-result-banner')).toHaveTextContent('Razkkkk won by checkmate');
+    expect(screen.getByTestId('king-anim-winner')).toHaveAttribute('data-king-color', 'b');
+    expect(screen.getByTestId('king-anim-loser')).toHaveAttribute('data-king-color', 'w');
+    const trumpetBeforeFlip = screen.getByTestId('king-outcome-trumpet');
+    const defeatBeforeFlip = screen.getByTestId('king-outcome-defeat');
+    expect(trumpetBeforeFlip).toHaveAttribute('data-square', 'e8');
+    expect(trumpetBeforeFlip).toHaveAttribute('data-col', '3');
+    expect(trumpetBeforeFlip).toHaveAttribute('data-row', '7'); // Black orientation -> e8 bottom row=7 col=3
+    expect(defeatBeforeFlip).toHaveAttribute('data-square', 'e1');
+    expect(defeatBeforeFlip).toHaveAttribute('data-col', '3');
+    expect(defeatBeforeFlip).toHaveAttribute('data-row', '0');
+    expect(startOscMock).toHaveBeenCalledTimes(8);
+
+    // Flipping board follows both kings without re-triggering fanfare
+    fireEvent.click(screen.getByRole('button', { name: 'Flip board' }));
+    expect(screen.getByTestId('king-outcome-trumpet')).toHaveAttribute('data-col', '4');
+    expect(screen.getByTestId('king-outcome-trumpet')).toHaveAttribute('data-row', '0');
+    expect(screen.getByTestId('king-outcome-defeat')).toHaveAttribute('data-col', '4');
+    expect(screen.getByTestId('king-outcome-defeat')).toHaveAttribute('data-row', '7');
+    expect(startOscMock).toHaveBeenCalledTimes(8);
+
+    // Replay button replays fanfare
+    fireEvent.click(screen.getByTestId('replay-outcome-btn'));
+    expect(startOscMock).toHaveBeenCalledTimes(16);
+
+    // Existing mute button silences fanfare immediately & prevents Replay audio
+    fireEvent.click(screen.getByTestId('voice-mute-btn'));
+    expect(stopOscMock).toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId('replay-outcome-btn'));
+    expect(startOscMock).toHaveBeenCalledTimes(16);
+
+    // 2. Resignation game (non-checkmate board -> still shows winner/loser king icons & banner)
+    unmount();
+    startOscMock.mockClear();
+    // Unmute voice/audio preference cleanly
+    await setPreference('voicePreferences', { muted: false, voiceURI: '', rate: 1 });
+
+    const resignGame: GameSummary = {
+      ...sampleGame,
+      id: 'g-resign-end',
+      pgn: '1. e4 e5 2. Nf3 Nc6 1-0',
+      white: { username: 'Razkkkk', rating: 1550, resultCode: 'win' },
+      black: { username: 'BobPlayer', rating: 1500, resultCode: 'resigned' },
+      searchedUsername: 'razkkkk',
+      playerColor: 'white',
+      opponent: { username: 'BobPlayer', rating: 1500, resultCode: 'resigned' },
+      playerResult: 'win',
+      resultDetail: 'Won by resignation',
+    };
+
+    const resignMount = render(
+      <AnalysisView game={resignGame} autoStartAnalysis={false} onBackToGames={() => {}} />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Last move' }));
+    expect(screen.getByTestId('game-result-banner')).toHaveTextContent(
+      'Razkkkk won by resignation',
+    );
+    expect(screen.getByTestId('king-outcome-trumpet')).toHaveAttribute('data-square', 'e1');
+    expect(screen.getByTestId('king-outcome-defeat')).toHaveAttribute('data-square', 'e8');
+    resignMount.unmount();
+
+    // Re-render timeout & draw cleanly, and verify Try moves hides outcome
+    const timeoutGame: GameSummary = {
+      ...sampleGame,
+      id: 'g-timeout-end',
+      pgn: '1. e4 e5 0-1',
+      white: { username: 'OpponentWhite', rating: 1500, resultCode: 'timeout' },
+      black: { username: 'Razkkkk', rating: 1550, resultCode: 'win' },
+      searchedUsername: 'razkkkk',
+      playerColor: 'black',
+      opponent: { username: 'OpponentWhite', rating: 1500, resultCode: 'timeout' },
+      playerResult: 'win',
+      resultDetail: 'Won on time',
+    };
+
+    const { rerender: rerenderVar, unmount: unmountVar } = render(
+      <AnalysisView game={timeoutGame} autoStartAnalysis={false} onBackToGames={() => {}} />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Last move' }));
+    expect(screen.getByTestId('game-result-banner')).toHaveTextContent('Razkkkk won on time');
+    expect(screen.getByTestId('king-outcome-trumpet')).toHaveAttribute('data-square', 'e8');
+    expect(screen.getByTestId('king-outcome-defeat')).toHaveAttribute('data-square', 'e1');
+
+    // Entering "Try moves" at the final timeout position (tap f1 -> c4) hides result banner & king outcomes!
+    const sqF1 = document.getElementById('analysis-chessboard-square-f1')!;
+    const sqC4 = document.getElementById('analysis-chessboard-square-c4')!;
+    fireEvent.click(sqF1);
+    fireEvent.click(sqC4);
+    expect(screen.getByTestId('try-moves-card')).toBeInTheDocument();
+    expect(screen.queryByTestId('game-result-banner')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('board-outcome-layer')).not.toBeInTheDocument();
+
+    // Back to game restores final position result cleanly
+    fireEvent.click(screen.getByTestId('try-back-btn'));
+    expect(screen.getByTestId('game-result-banner')).toBeInTheDocument();
+    unmountVar();
+
+    // 4. Draw game -> handshake on BOTH kings, NO fanfare
+    startOscMock.mockClear();
+    const drawGame: GameSummary = {
+      ...sampleGame,
+      id: 'g-draw-end',
+      pgn: '1. e4 e5 1/2-1/2',
+      white: { username: 'Razkkkk', rating: 1550, resultCode: 'agreed' },
+      black: { username: 'BobPlayer', rating: 1540, resultCode: 'agreed' },
+      searchedUsername: 'razkkkk',
+      playerColor: 'white',
+      opponent: { username: 'BobPlayer', rating: 1540, resultCode: 'agreed' },
+      playerResult: 'draw',
+      resultDetail: 'Draw by agreement',
+    };
+
+    const drawMount = render(
+      <AnalysisView game={drawGame} autoStartAnalysis={false} onBackToGames={() => {}} />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Last move' }));
+    expect(screen.getByTestId('game-result-banner')).toHaveTextContent('Draw by agreement');
+    expect(screen.getByTestId('king-outcome-handshake-w')).toHaveAttribute('data-square', 'e1');
+    expect(screen.getByTestId('king-outcome-handshake-b')).toHaveAttribute('data-square', 'e8');
+    expect(screen.queryByTestId('king-outcome-trumpet')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('king-outcome-defeat')).not.toBeInTheDocument();
+    expect(startOscMock).not.toHaveBeenCalled();
+
+    // Reduced-motion applies still icon class
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn().mockImplementation((q: string) => ({
+        matches: q === '(prefers-reduced-motion: reduce)',
+        media: q,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      })),
+    );
+    drawMount.rerender(
+      <AnalysisView game={drawGame} autoStartAnalysis={false} onBackToGames={() => {}} />,
+    );
+    expect(screen.getByTestId('king-anim-draw-w')).toHaveClass('is-reduced-motion');
+    drawMount.unmount();
+    stopFanfare();
+    void rerender;
+    void rerenderVar;
+  });
+
+  it('supports Try moves via tap with live engine analysis, Undo, Reset, and Back to game without altering saved Accuracy or counts', async () => {
+    const timeline = parseGameTimeline(sampleGame.pgn);
+    const makeCounts = (best: number, blunder: number): LabelCounts => ({
+      Opening: 0,
+      Forced: 0,
+      Genius: 0,
+      Sharp: 0,
+      Best: best,
+      'Missed chance': 0,
+      Superb: 0,
+      Good: 0,
+      Inaccuracy: 0,
+      Mistake: 0,
+      Blunder: blunder,
+    });
+
+    await saveRawAnalysis({
+      gameId: sampleGame.id,
+      engineVersion: APP_CONFIG.stockfish.engineId,
+      depth: 14,
+      multiPv: APP_CONFIG.analysis.multiPv,
+      cacheVersion: APP_CONFIG.analysis.cacheVersion,
+      analyzedAt: 1000,
+      positions: [timeline.initialFen, ...timeline.plies.map((p) => p.afterFen)].map((fen) => ({
+        fen,
+        bestMoveUci: 'd2d4',
+        bestScoreCp: 20,
+        mateIn: null,
+        pvUci: ['d2d4'],
+        secondBestMoveUci: 'c2c4',
+        secondBestScoreCp: 10,
+        thirdBestMoveUci: 'g1f3',
+        thirdBestScoreCp: 5,
+        isCheckmate: false,
+        isStalemate: false,
+      })),
+    });
+
+    await saveClassifiedAnalysis({
+      gameId: sampleGame.id,
+      searchedUsername: 'bob',
+      playerColor: 'black',
+      endTime: sampleGame.endTime,
+      engineVersion: APP_CONFIG.stockfish.engineId,
+      depth: 14,
+      cacheVersion: APP_CONFIG.analysis.cacheVersion,
+      rulesVersion: APP_CONFIG.analysis.rulesVersion,
+      accuracy: { white: 92.4, black: 81.2 },
+      playerAccuracy: 81.2,
+      classifiedAt: 1000,
+      counts: { white: makeCounts(3, 0), black: makeCounts(2, 1) },
+      playerCounts: makeCounts(2, 1),
+      plies: timeline.plies.map((ply) => ({
+        plyIndex: ply.plyIndex,
+        moveNumber: ply.moveNumber,
+        color: ply.color,
+        san: ply.san,
+        uci: ply.uci,
+        piece: ply.piece,
+        label: ply.plyIndex === 5 ? 'Blunder' : 'Best',
+        bestMoveUci: ply.uci,
+        bestMoveSan: ply.san,
+        bestScoreMover: 20,
+        playedScoreMover: 20,
+        rawLossCp: 0,
+        effectiveLoss: 0,
+        winProbBefore: 0.52,
+        winProbAfter: 0.52,
+        accuracy: 100,
+        commentary: `Line ${ply.san}`,
+        factualSummary: `Factual ${ply.san}`,
+      })),
+    });
+
+    const analyzedFens: string[] = [];
+    const customEval: PositionEvaluator = {
+      init: async () => {},
+      newGame: async () => {},
+      evaluatePosition: async (fen) => {
+        analyzedFens.push(fen);
+        return {
+          fen,
+          bestMoveUci: 'g8f6',
+          bestScoreCp: -45,
+          mateIn: null,
+          pvUci: ['g8f6'],
+          secondBestMoveUci: 'b8c6',
+          secondBestScoreCp: -60,
+          thirdBestMoveUci: 'f8c5',
+          thirdBestScoreCp: -75,
+          isCheckmate: false,
+          isStalemate: false,
+        };
+      },
+      dispose: () => {},
+    };
+    const scheduler = new AnalysisScheduler({ evaluator: customEval });
+
+    render(
+      <AnalysisView
+        game={sampleGame}
+        scheduler={scheduler}
+        autoStartAnalysis={false}
+        onBackToGames={() => {}}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('move-counter-panel')).toBeInTheDocument();
+    });
+
+    // Go to ply 0 (1. e4 played) and tap e7 -> e6 (Black plays an alternative legal move!)
+    fireEvent.click(screen.getByRole('button', { name: 'Next move' }));
+    expect(screen.getByTestId('ply-indicator')).toHaveTextContent('1. e4 (1/6)');
+
+    fireEvent.click(document.getElementById('analysis-chessboard-square-e7')!);
+    fireEvent.click(document.getElementById('analysis-chessboard-square-e6')!);
+
+    expect(screen.getByTestId('try-moves-card')).toBeInTheDocument();
+    expect(screen.getByTestId('try-moves-line')).toHaveTextContent('1... e6');
+
+    await waitFor(() => {
+      expect(screen.getByTestId('try-moves-summary')).toHaveTextContent('1... e6 (-0.5)');
+    });
+    expect(analyzedFens).toHaveLength(1);
+    expect(screen.getByTestId('eval-bar-label')).toHaveTextContent('-0.5');
+
+    // Play a 2nd move in Try moves: White 2. d4
+    fireEvent.click(document.getElementById('analysis-chessboard-square-d2')!);
+    fireEvent.click(document.getElementById('analysis-chessboard-square-d4')!);
+    expect(screen.getByTestId('try-moves-line')).toHaveTextContent('1... e6 2. d4');
+
+    // Undo pops 2. d4 back to 1... e6 cleanly without losing Try moves state
+    fireEvent.click(screen.getByTestId('try-undo-btn'));
+    expect(screen.getByTestId('try-moves-line')).toHaveTextContent('1... e6');
+    expect(screen.getByTestId('try-moves-line')).not.toHaveTextContent('2. d4');
+
+    // Reset clears tried moves back to anchor while remaining in Try moves bar
+    fireEvent.click(screen.getByTestId('try-reset-btn'));
+    expect(screen.queryByTestId('try-moves-line')).not.toBeInTheDocument();
+    expect(screen.getByTestId('try-undo-btn')).toBeDisabled();
+    expect(screen.getByTestId('try-reset-btn')).toBeDisabled();
+
+    // Back to game exits Try moves cleanly; Accuracy & saved IndexedDB remain untouched!
+    fireEvent.click(screen.getByTestId('try-back-btn'));
+    expect(screen.queryByTestId('try-moves-card')).not.toBeInTheDocument();
+    expect(screen.getByTestId('ply-indicator')).toHaveTextContent('1. e4 (1/6)');
+    expect(screen.getByTestId('move-counter-panel')).toHaveTextContent('92.4%');
+    expect(screen.getByTestId('move-counter-panel')).toHaveTextContent('81.2%');
+
+    const persisted = await getClassifiedAnalysis(sampleGame.id);
+    expect(persisted?.accuracy.white).toBeCloseTo(92.4, 2);
+    expect(persisted?.accuracy.black).toBeCloseTo(81.2, 2);
+    expect(persisted?.counts.black.Blunder).toBe(1);
+    scheduler.dispose();
+  });
+
+  it('displays Top 3 moves with scores, numbered arrows 1-3, Show/Hide toggle, and <3 legal moves handling', async () => {
+    // 2 legal moves ending after 1... Ka7
+    const sparseGame: GameSummary = {
+      ...sampleGame,
+      id: 'g-top3-sparse',
+      pgn: '[SetUp "1"]\n[FEN "k7/8/2K5/8/8/8/8/8 b - - 0 1"]\n\n1... Kb8 2. Kb6',
+      white: { username: 'alice', rating: 1500, resultCode: 'agreed' },
+      black: { username: 'bob', rating: 1500, resultCode: 'agreed' },
+      searchedUsername: 'alice',
+      playerColor: 'white',
+      opponent: { username: 'bob', rating: 1500, resultCode: 'agreed' },
+      playerResult: 'draw',
+    };
+
+    const timeline = parseGameTimeline(sparseGame.pgn);
+    const fullStart = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+    void fullStart;
+
+    // Also verify standard 3-line position (initial fen of sampleGame) first
+    const tSample = parseGameTimeline(sampleGame.pgn);
+    const makeCounts = (count: number): LabelCounts => ({
+      Opening: 0,
+      Forced: 0,
+      Genius: 0,
+      Sharp: 0,
+      Best: count,
+      'Missed chance': 0,
+      Superb: 0,
+      Good: 0,
+      Inaccuracy: 0,
+      Mistake: 0,
+      Blunder: 0,
+    });
+
+    await saveRawAnalysis({
+      gameId: sampleGame.id,
+      engineVersion: APP_CONFIG.stockfish.engineId,
+      depth: 14,
+      multiPv: 3,
+      cacheVersion: APP_CONFIG.analysis.cacheVersion,
+      analyzedAt: 1000,
+      positions: [tSample.initialFen, ...tSample.plies.map((p) => p.afterFen)].map((fen, idx) =>
+        idx === 0
+          ? {
+              fen,
+              bestMoveUci: 'e2e4',
+              bestScoreCp: 32,
+              mateIn: null,
+              pvUci: ['e2e4'],
+              lines: [
+                { moveUci: 'e2e4', scoreCp: 32, mateIn: null, pvUci: ['e2e4'] },
+                { moveUci: 'd2d4', scoreCp: 24, mateIn: null, pvUci: ['d2d4'] },
+                { moveUci: 'g1f3', scoreCp: 16, mateIn: null, pvUci: ['g1f3'] },
+              ],
+              isCheckmate: false,
+              isStalemate: false,
+            }
+          : {
+              fen,
+              bestMoveUci: 'e7e5',
+              bestScoreCp: -20,
+              mateIn: null,
+              pvUci: ['e7e5'],
+              isCheckmate: false,
+              isStalemate: false,
+            },
+      ),
+    });
+
+    await saveClassifiedAnalysis({
+      gameId: sampleGame.id,
+      searchedUsername: 'bob',
+      playerColor: 'black',
+      endTime: sampleGame.endTime,
+      engineVersion: APP_CONFIG.stockfish.engineId,
+      depth: 14,
+      cacheVersion: APP_CONFIG.analysis.cacheVersion,
+      rulesVersion: APP_CONFIG.analysis.rulesVersion,
+      accuracy: { white: 95, black: 95 },
+      playerAccuracy: 95,
+      classifiedAt: 1000,
+      counts: { white: makeCounts(3), black: makeCounts(3) },
+      playerCounts: makeCounts(3),
+      plies: tSample.plies.map((ply) => ({
+        plyIndex: ply.plyIndex,
+        moveNumber: ply.moveNumber,
+        color: ply.color,
+        san: ply.san,
+        uci: ply.uci,
+        piece: ply.piece,
+        label: 'Best',
+        bestMoveUci: ply.uci,
+        bestMoveSan: ply.san,
+        bestScoreMover: 20,
+        playedScoreMover: 20,
+        rawLossCp: 0,
+        effectiveLoss: 0,
+        winProbBefore: 0.52,
+        winProbAfter: 0.52,
+        accuracy: 100,
+        commentary: 'Nice move',
+        factualSummary: 'Best move',
+      })),
+    });
+
+    const firstRender = render(
+      <AnalysisView game={sampleGame} autoStartAnalysis={false} onBackToGames={() => {}} />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('top-move-choice-1')).toBeInTheDocument();
+    });
+
+    expect(screen.getByTestId('top-move-choice-1')).toHaveTextContent('1e4+0.3');
+    expect(screen.getByTestId('top-move-choice-2')).toHaveTextContent('2d4+0.2');
+    expect(screen.getByTestId('top-move-choice-3')).toHaveTextContent('3Nf3+0.2');
+
+    expect(screen.getByTestId('top-moves-arrows-svg')).toHaveAttribute('data-orientation', 'black');
+    expect(screen.getByTestId('top-move-arrow-1')).toHaveAttribute('data-uci', 'e2e4');
+    expect(screen.getByTestId('top-move-arrow-2')).toHaveAttribute('data-uci', 'd2d4');
+    expect(screen.getByTestId('top-move-arrow-3')).toHaveAttribute('data-uci', 'g1f3');
+
+    // Toggle arrows Hide / Show
+    const toggleArrowsBtn = screen.getByTestId('toggle-arrows-btn');
+    expect(toggleArrowsBtn).toHaveTextContent('Hide arrows');
+    fireEvent.click(toggleArrowsBtn);
+    expect(toggleArrowsBtn).toHaveTextContent('Show arrows');
+    expect(screen.queryByTestId('top-moves-arrows-svg')).not.toBeInTheDocument();
+    // Chips stay visible
+    expect(screen.getByTestId('top-move-choice-1')).toBeInTheDocument();
+
+    fireEvent.click(toggleArrowsBtn);
+    expect(screen.getByTestId('top-moves-arrows-svg')).toBeInTheDocument();
+    firstRender.unmount();
+
+    // Check position with only 2 legal moves
+    await saveRawAnalysis({
+      gameId: sparseGame.id,
+      engineVersion: APP_CONFIG.stockfish.engineId,
+      depth: 14,
+      multiPv: 3,
+      cacheVersion: APP_CONFIG.analysis.cacheVersion,
+      analyzedAt: 1000,
+      positions: [
+        {
+          fen: timeline.initialFen,
+          bestMoveUci: 'a8b8',
+          bestScoreCp: -300,
+          mateIn: null,
+          pvUci: ['a8b8'],
+          lines: [
+            { moveUci: 'a8b8', scoreCp: -300, mateIn: null, pvUci: ['a8b8'] },
+            { moveUci: 'a8a7', scoreCp: -420, mateIn: null, pvUci: ['a8a7'] },
+          ],
+          isCheckmate: false,
+          isStalemate: false,
+        },
+        {
+          fen: timeline.plies[0].afterFen,
+          bestMoveUci: 'c6b6',
+          bestScoreCp: 0,
+          mateIn: null,
+          pvUci: ['c6b6'],
+          isCheckmate: false,
+          isStalemate: false,
+        },
+        {
+          fen: timeline.plies[1].afterFen,
+          bestMoveUci: 'b8a8',
+          bestScoreCp: 0,
+          mateIn: null,
+          pvUci: ['b8a8'],
+          isCheckmate: false,
+          isStalemate: false,
+        },
+      ],
+    });
+    await saveClassifiedAnalysis({
+      gameId: sparseGame.id,
+      searchedUsername: 'alice',
+      playerColor: 'white',
+      endTime: sparseGame.endTime,
+      engineVersion: APP_CONFIG.stockfish.engineId,
+      depth: 14,
+      cacheVersion: APP_CONFIG.analysis.cacheVersion,
+      rulesVersion: APP_CONFIG.analysis.rulesVersion,
+      accuracy: { white: 90, black: 90 },
+      playerAccuracy: 90,
+      classifiedAt: 1000,
+      counts: { white: makeCounts(1), black: makeCounts(1) },
+      playerCounts: makeCounts(1),
+      plies: timeline.plies.map((ply) => ({
+        plyIndex: ply.plyIndex,
+        moveNumber: ply.moveNumber,
+        color: ply.color,
+        san: ply.san,
+        uci: ply.uci,
+        piece: ply.piece,
+        label: 'Best',
+        bestMoveUci: ply.uci,
+        bestMoveSan: ply.san,
+        bestScoreMover: 0,
+        playedScoreMover: 0,
+        rawLossCp: 0,
+        effectiveLoss: 0,
+        winProbBefore: 0.5,
+        winProbAfter: 0.5,
+        accuracy: 100,
+        commentary: 'Ok',
+        factualSummary: 'Ok',
+      })),
+    });
+
+    render(
+      <AnalysisView game={sparseGame} autoStartAnalysis={false} onBackToGames={() => {}} />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId('top-move-choice-1')).toBeInTheDocument();
+    });
+    expect(screen.getByTestId('top-moves-panel')).toHaveTextContent('(2 legal moves)');
+    expect(screen.getByTestId('top-move-choice-1')).toHaveTextContent('Kb8');
+    expect(screen.getByTestId('top-move-choice-2')).toHaveTextContent('Ka7');
+    expect(screen.queryByTestId('top-move-choice-3')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('top-move-arrow-3')).not.toBeInTheDocument();
   });
 });

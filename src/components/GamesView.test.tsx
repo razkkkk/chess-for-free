@@ -90,4 +90,49 @@ describe('GamesView', () => {
     fireEvent.click(rows[0]);
     expect(onSelectGame).toHaveBeenCalledWith(sampleGames[1]);
   });
+
+  it('derives checkmate, resignation, timeout, and draw reasons from white/black resultCode fields', () => {
+    const variedGames: GameSummary[] = [
+      {
+        ...sampleGames[0],
+        id: 'g-mate',
+        endTime: 1796200000,
+        white: { username: 'alice', rating: 1520, resultCode: 'win' },
+        black: { username: 'dan', rating: 1500, resultCode: 'checkmated' },
+        opponent: { username: 'dan', rating: 1500, resultCode: 'checkmated' },
+        resultDetail: '',
+      },
+      {
+        ...sampleGames[0],
+        id: 'g-draw',
+        endTime: 1796150000,
+        white: { username: 'alice', rating: 1520, resultCode: 'stalemate' },
+        black: { username: 'eve', rating: 1530, resultCode: 'stalemate' },
+        opponent: { username: 'eve', rating: 1530, resultCode: 'stalemate' },
+        playerResult: 'draw',
+        resultDetail: '',
+      },
+    ];
+
+    render(
+      <GamesView
+        activeUsername="alice"
+        games={variedGames}
+        loadedArchiveUrls={[]}
+        hasOlderArchives={false}
+        excludedVariantCount={0}
+        emptyArchives={false}
+        loading={false}
+        loadingOlder={false}
+        filters={{ timeClass: 'all', result: 'all' }}
+        onFiltersChange={() => {}}
+        onLoadOlderMonth={() => {}}
+        onSelectGame={() => {}}
+      />,
+    );
+
+    const details = screen.getAllByTestId('game-row-result-detail');
+    expect(details[0]).toHaveTextContent('Won by checkmate');
+    expect(details[1]).toHaveTextContent('Draw by stalemate');
+  });
 });

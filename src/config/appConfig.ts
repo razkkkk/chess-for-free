@@ -45,8 +45,8 @@ export const APP_CONFIG = {
   },
   analysis: {
     rulesVersion: 2,
-    cacheVersion: 2,
-    multiPv: 2,
+    cacheVersion: 3,
+    multiPv: 3,
     desktopDepth: 14,
     mobileDepth: 11,
     evalCapCp: 1000,

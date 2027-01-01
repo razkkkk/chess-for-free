@@ -1,5 +1,9 @@
 import type { AnalysisProgress, ParsedGameTimeline, RawGameAnalysis, RawPositionEval } from '../types/chess';
-import { evaluateGamePositions, getAdaptiveAnalysisDepth } from './gameEvaluator';
+import {
+  checkTerminalPosition,
+  evaluateGamePositions,
+  getAdaptiveAnalysisDepth,
+} from './gameEvaluator';
 import {
   AnalysisCancelledError,
   StockfishWorkerClient,
@@ -8,19 +12,33 @@ import {
 
 export type JobPriority = 'high' | 'low';
 
-interface QueuedJob {
+interface BaseQueuedJob {
   id: number;
-  gameId: string;
-  timeline: ParsedGameTimeline;
+  jobKey: string;
   priority: JobPriority;
   depth?: number;
   controller: AbortController;
   userCancelled: boolean;
   preempted: boolean;
+}
+
+interface GameQueuedJob extends BaseQueuedJob {
+  kind: 'game';
+  gameId: string;
+  timeline: ParsedGameTimeline;
   onProgress?: (progress: AnalysisProgress, partialPositions: RawPositionEval[]) => void;
   resolve: (result: RawGameAnalysis) => void;
   reject: (reason: unknown) => void;
 }
+
+interface PositionQueuedJob extends BaseQueuedJob {
+  kind: 'position';
+  fen: string;
+  resolve: (result: RawPositionEval) => void;
+  reject: (reason: unknown) => void;
+}
+
+type QueuedJob = GameQueuedJob | PositionQueuedJob;
 
 export class AnalysisScheduler {
   private readonly evaluator: PositionEvaluator;
@@ -81,6 +99,33 @@ export class AnalysisScheduler {
     });
   };
 
+  private enqueueHighPriorityJob(
+    job: QueuedJob,
+    chainDuplicate: (dup: QueuedJob) => boolean,
+  ): void {
+    if (this.activeJob && this.activeJob.priority === 'low') {
+      this.activeJob.preempted = true;
+      this.activeJob.controller.abort();
+    } else if (
+      this.activeJob &&
+      this.activeJob.priority === 'high' &&
+      this.activeJob.jobKey !== job.jobKey
+    ) {
+      this.activeJob.userCancelled = true;
+      this.activeJob.controller.abort();
+    }
+
+    const dupIdx = this.queue.findIndex((q) => q.jobKey === job.jobKey);
+    if (dupIdx !== -1) {
+      const dup = this.queue[dupIdx];
+      if (chainDuplicate(dup)) {
+        this.queue.splice(dupIdx, 1);
+      }
+    }
+    this.queue.unshift(job);
+    void this.processQueue();
+  }
+
   scheduleGameAnalysis(params: {
     gameId: string;
     timeline: ParsedGameTimeline;
@@ -90,10 +135,12 @@ export class AnalysisScheduler {
   }): { promise: Promise<RawGameAnalysis>; cancel: () => void } {
     const controller = new AbortController();
 
-    let job!: QueuedJob;
+    let job!: GameQueuedJob;
     const promise = new Promise<RawGameAnalysis>((resolve, reject) => {
       job = {
+        kind: 'game',
         id: this.nextJobId++,
+        jobKey: `game:${params.gameId}`,
         gameId: params.gameId,
         timeline: params.timeline,
         priority: params.priority,
@@ -107,23 +154,8 @@ export class AnalysisScheduler {
       };
 
       if (params.priority === 'high') {
-        // Preempt any active low-priority background job or older high-priority job
-        if (this.activeJob && this.activeJob.priority === 'low') {
-          this.activeJob.preempted = true;
-          this.activeJob.controller.abort();
-        } else if (
-          this.activeJob &&
-          this.activeJob.priority === 'high' &&
-          this.activeJob.gameId !== params.gameId
-        ) {
-          this.activeJob.userCancelled = true;
-          this.activeJob.controller.abort();
-        }
-
-        // Remove any queued duplicate for the same gameId and chain its promise
-        const dupIdx = this.queue.findIndex((q) => q.gameId === params.gameId);
-        if (dupIdx !== -1) {
-          const dup = this.queue.splice(dupIdx, 1)[0];
+        this.enqueueHighPriorityJob(job, (dup) => {
+          if (dup.kind !== 'game') return false;
           const origResolve = job.resolve;
           const origReject = job.reject;
           job.resolve = (res) => {
@@ -134,20 +166,24 @@ export class AnalysisScheduler {
             dup.reject(err);
             origReject(err);
           };
-        }
-        this.queue.unshift(job);
+          return true;
+        });
       } else {
-        const alreadyActive = this.activeJob?.gameId === params.gameId;
-        const alreadyQueued = this.queue.find((q) => q.gameId === params.gameId);
+        const alreadyActive =
+          this.activeJob?.kind === 'game' && this.activeJob.jobKey === job.jobKey
+            ? this.activeJob
+            : undefined;
+        const alreadyQueued = this.queue.find(
+          (q): q is GameQueuedJob => q.kind === 'game' && q.jobKey === job.jobKey,
+        );
         if (alreadyActive) {
-          const active = this.activeJob!;
-          const origResolve = active.resolve;
-          const origReject = active.reject;
-          active.resolve = (res) => {
+          const origResolve = alreadyActive.resolve;
+          const origReject = alreadyActive.reject;
+          alreadyActive.resolve = (res) => {
             origResolve(res);
             resolve(res);
           };
-          active.reject = (err) => {
+          alreadyActive.reject = (err) => {
             origReject(err);
             reject(err);
           };
@@ -167,9 +203,67 @@ export class AnalysisScheduler {
           return;
         }
         this.queue.push(job);
+        void this.processQueue();
       }
+    });
 
-      void this.processQueue();
+    const cancel = () => {
+      job.userCancelled = true;
+      job.controller.abort();
+      const idx = this.queue.indexOf(job);
+      if (idx !== -1) {
+        this.queue.splice(idx, 1);
+        job.reject(new AnalysisCancelledError());
+      }
+    };
+
+    return { promise, cancel };
+  }
+
+  schedulePositionAnalysis(params: {
+    positionId: string;
+    fen: string;
+    priority?: JobPriority;
+    depth?: number;
+  }): { promise: Promise<RawPositionEval>; cancel: () => void } {
+    const controller = new AbortController();
+    const priority = params.priority ?? 'high';
+    let job!: PositionQueuedJob;
+
+    const promise = new Promise<RawPositionEval>((resolve, reject) => {
+      job = {
+        kind: 'position',
+        id: this.nextJobId++,
+        jobKey: `pos:${params.positionId}`,
+        fen: params.fen,
+        priority,
+        depth: params.depth,
+        controller,
+        userCancelled: false,
+        preempted: false,
+        resolve,
+        reject,
+      };
+
+      if (priority === 'high') {
+        this.enqueueHighPriorityJob(job, (dup) => {
+          if (dup.kind !== 'position') return false;
+          const origResolve = job.resolve;
+          const origReject = job.reject;
+          job.resolve = (res) => {
+            dup.resolve(res);
+            origResolve(res);
+          };
+          job.reject = (err) => {
+            dup.reject(err);
+            origReject(err);
+          };
+          return true;
+        });
+      } else {
+        this.queue.push(job);
+        void this.processQueue();
+      }
     });
 
     const cancel = () => {
@@ -227,14 +321,35 @@ export class AnalysisScheduler {
         const depth = job.depth ?? getAdaptiveAnalysisDepth();
 
         try {
-          const result = await evaluateGamePositions(job.gameId, job.timeline, this.evaluator, {
-            depth,
-            signal: job.controller.signal,
-            // Background work pauses when the tab is hidden
-            waitUntilVisible: job.priority === 'low' ? this.waitUntilVisible : undefined,
-            onProgress: job.onProgress,
-          });
-          job.resolve(result);
+          if (job.kind === 'game') {
+            const result = await evaluateGamePositions(job.gameId, job.timeline, this.evaluator, {
+              depth,
+              signal: job.controller.signal,
+              // Background work pauses when the tab is hidden
+              waitUntilVisible: job.priority === 'low' ? this.waitUntilVisible : undefined,
+              onProgress: job.onProgress,
+            });
+            job.resolve(result);
+          } else {
+            if (job.controller.signal.aborted) {
+              throw new AnalysisCancelledError();
+            }
+            const terminal = checkTerminalPosition(job.fen);
+            if (terminal) {
+              job.resolve(terminal);
+            } else {
+              await this.evaluator.init();
+              if (job.controller.signal.aborted) {
+                throw new AnalysisCancelledError();
+              }
+              const posEval = await this.evaluator.evaluatePosition(
+                job.fen,
+                depth,
+                job.controller.signal,
+              );
+              job.resolve(posEval);
+            }
+          }
         } catch (err) {
           if (job.preempted && !job.userCancelled) {
             // Re-queue preempted low-priority job with a fresh AbortController so it resumes after high-priority work
