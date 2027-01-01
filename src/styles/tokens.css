@@ -1,0 +1,102 @@
+:root {
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* Light theme: Warm Parchment & Atlantic Slate */
+  --bg-page: #f5f2eb;
+  --bg-surface: #ffffff;
+  --bg-elevated: #ece7dc;
+  --bg-subtle: #e4ded1;
+
+  --text-primary: #161b22;
+  --text-secondary: #4a5562;
+  --text-muted: #5f6978;
+
+  --border-color: #d7d0c3;
+  --border-strong: #bdb3a1;
+
+  --accent: #0f5c6e;
+  --accent-hover: #0b4755;
+  --accent-contrast: #ffffff;
+  --accent-soft: rgba(15, 92, 110, 0.11);
+  --brand-wordmark-main: #11182b;
+  --brand-wordmark-green: #09946b;
+
+  /* Original Chess For Free board palette */
+  --board-light: #efe9dc;
+  --board-dark: #5b7882;
+  --board-highlight: rgba(15, 92, 110, 0.34);
+
+  /* Semantic outcome & move-label tokens */
+  --win-bg: rgba(21, 128, 61, 0.12);
+  --win-text: #146c35;
+  --draw-bg: rgba(100, 116, 139, 0.14);
+  --draw-text: #475569;
+  --loss-bg: rgba(185, 28, 28, 0.11);
+  --loss-text: #b91c1c;
+
+  --label-opening: #8d6e63;
+  --label-forced: #64748b;
+  --label-genius: #0e7490;
+  --label-sharp: #4f46e5;
+  --label-best: #15803d;
+  --label-missed-chance: #be185d;
+  --label-superb: #0f766e;
+  --label-good: #4d7c0f;
+  --label-inaccuracy: #8a5300;
+  --label-mistake: #b4440a;
+  --label-blunder: #dc2626;
+
+  --shadow-sm: 0 1px 2px rgba(22, 27, 34, 0.06);
+  --shadow-md: 0 6px 20px rgba(22, 27, 34, 0.08);
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+}
+
+[data-theme='dark'] {
+  --bg-page: #101419;
+  --bg-surface: #181e25;
+  --bg-elevated: #212832;
+  --bg-subtle: #2a3340;
+
+  --text-primary: #edf1f5;
+  --text-secondary: #b4bec9;
+  --text-muted: #8b96a5;
+
+  --border-color: #2c3542;
+  --border-strong: #3e4b5c;
+
+  --accent: #38a3b8;
+  --accent-hover: #4db7cc;
+  --accent-contrast: #081317;
+  --accent-soft: rgba(56, 163, 184, 0.16);
+  --brand-wordmark-main: #f1f5f9;
+  --brand-wordmark-green: #09946b;
+
+  --board-light: #cbd4d8;
+  --board-dark: #445b66;
+  --board-highlight: rgba(56, 163, 184, 0.42);
+
+  --win-bg: rgba(34, 197, 94, 0.16);
+  --win-text: #4ade80;
+  --draw-bg: rgba(148, 163, 184, 0.18);
+  --draw-text: #cbd5e1;
+  --loss-bg: rgba(248, 113, 113, 0.16);
+  --loss-text: #f87171;
+
+  --label-opening: #d6b297;
+  --label-forced: #94a3b8;
+  --label-genius: #22d3ee;
+  --label-sharp: #818cf8;
+  --label-best: #4ade80;
+  --label-missed-chance: #f472b6;
+  --label-superb: #2dd4bf;
+  --label-good: #a3e635;
+  --label-inaccuracy: #fbbf24;
+  --label-mistake: #fb923c;
+  --label-blunder: #f87171;
+
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.28);
+  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.36);
+}
